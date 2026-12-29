@@ -1,19 +1,33 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { runChecks, type Check } from './checks';
+import { AnswersMenu } from './components/AnswersMenu';
+import { Chevron } from './components/Chevron';
+import { ImportDialog } from './components/ImportDialog';
 import { Questions } from './components/Question';
 import { SchemaPanel, type Tab } from './components/SchemaPanel';
+import { downloadFile } from './download';
 import { exampleForm } from './example';
-import { blankForm, isEmpty, restoreForm, type FormData } from './model';
+import { blankForm, isEmpty, type FormData } from './model';
 import { sections, type Group } from './questions';
+import { answersFile, isBlank, keepEarlier, readAnswersFile, restoreEarlier, restoreForm } from './saved';
 import { buildSchema } from './schema/build';
 
 const STORAGE_KEY = 'homepage-schema-builder';
+const EARLIER_KEY = 'homepage-schema-builder-earlier';
 
-function loadSaved(): FormData {
+function load(key: string): unknown {
   try {
-    return restoreForm(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null'));
+    return JSON.parse(localStorage.getItem(key) ?? 'null');
   } catch {
-    return blankForm;
+    return null;
+  }
+}
+
+function store(key: string, value: unknown) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Private browsing or a full disk: the app still works, answers just won't be kept.
   }
 }
 
@@ -26,13 +40,15 @@ const answersIn = (data: FormData, group: Group) =>
     : group.fields.filter((f) => (!f.when || f.when(data, data)) && isAnswered(data, f.name)).length;
 
 export function App() {
-  const [data, setData] = useState(loadSaved);
+  const [data, setData] = useState(() => restoreForm(load(STORAGE_KEY)));
   const [step, setStep] = useState(0);
   const [tab, setTab] = useState<Tab>('schema');
   const [showing, setShowing] = useState<'form' | 'schema'>('form');
-  // Replacing every answer remounts the questions, and can be undone.
+  // Replacing every answer remounts the questions. What was replaced is kept.
   const [edition, setEdition] = useState(0);
-  const [undo, setUndo] = useState<{ message: string; data: FormData } | null>(null);
+  const [earlier, setEarlier] = useState(() => restoreEarlier(load(EARLIER_KEY)));
+  const [notice, setNotice] = useState<{ message: string; before?: FormData } | null>(null);
+  const [importing, setImporting] = useState(false);
   const [target, setTarget] = useState<string | null>(null);
   const formPane = useRef<HTMLElement>(null);
 
@@ -42,13 +58,8 @@ export function App() {
   const next = sections[step + 1];
   const answered = section.groups.reduce((total, group) => total + answersIn(data, group), 0);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-    } catch {
-      // Private browsing or a full disk: the app still works, answers just won't be kept.
-    }
-  }, [data]);
+  useEffect(() => store(STORAGE_KEY, data), [data]);
+  useEffect(() => store(EARLIER_KEY, earlier), [earlier]);
 
   useEffect(() => {
     if (!target) return;
@@ -67,15 +78,29 @@ export function App() {
 
   const goTo = (index: number) => {
     setStep(index);
+    setNotice(null);
     formPane.current?.scrollTo({ top: 0 });
     formPane.current?.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true });
   };
 
   const replaceAll = (replacement: FormData, message: string) => {
-    setUndo({ message, data });
+    setEarlier(keepEarlier(earlier, data, replacement, Date.now()));
     setData(replacement);
     setEdition((n) => n + 1);
     goTo(0);
+    setNotice({ message, before: data });
+  };
+
+  const save = () => {
+    const { name, text } = answersFile(data);
+    downloadFile(name, text);
+    setNotice({ message: 'Answers saved to a file.' });
+  };
+
+  const open = async (file: File) => {
+    const result = readAnswersFile(await file.text().catch(() => ''));
+    if ('problem' in result) setNotice({ message: result.problem });
+    else replaceAll(result.data, 'Answers opened.');
   };
 
   const visit = (check: Check) => {
@@ -89,14 +114,22 @@ export function App() {
       <header>
         <h1>Homepage schema builder</h1>
         <div className="header-actions">
-          {undo ? (
-            <span className="undo" role="status">
-              {undo.message}{' '}
-              <button type="button" className="link" onClick={() => { setData(undo.data); setEdition((n) => n + 1); setUndo(null); }}>Undo</button>
-            </span>
-          ) : null}
+          <span className="undo" role="status">
+            {notice && `${notice.message} `}
+            {notice?.before && (
+              <button type="button" className="link" onClick={() => replaceAll(notice.before!, 'Earlier answers restored.')}>Undo</button>
+            )}
+          </span>
           <button type="button" className="quiet" onClick={() => replaceAll(exampleForm, 'Example loaded.')}>Load example</button>
-          <button type="button" className="quiet" onClick={() => replaceAll(blankForm, 'Answers cleared.')}>Start over</button>
+          <AnswersMenu
+            blank={isBlank(data)}
+            earlier={earlier}
+            onSave={save}
+            onOpen={open}
+            onImport={() => setImporting(true)}
+            onRestore={(e) => replaceAll(e.data, 'Earlier answers restored.')}
+            onClear={() => replaceAll(blankForm, 'Answers cleared.')}
+          />
         </div>
       </header>
 
@@ -130,6 +163,13 @@ export function App() {
             <span style={{ '--at': step / (sections.length - 1) } as React.CSSProperties}>{section.title}</span>
           </h2>
           <p className="intro">{section.intro}{step === 0 && ' Every question is optional, and your answers stay in this browser.'}</p>
+          {step === 0 && isBlank(data) && (
+            <p className="intro">
+              Does your site already have schema?{' '}
+              <button type="button" className="link" onClick={() => setImporting(true)}>Import it</button>{' '}
+              to fill in the answers.
+            </p>
+          )}
 
           {section.groups.map((group) =>
             group.when && !group.when(data) ? null : (
@@ -139,10 +179,7 @@ export function App() {
                   values={data}
                   data={data}
                   prefix=""
-                  onChange={(name, value) => {
-                    setUndo(null);
-                    setData((current) => ({ ...current, [name]: value }));
-                  }}
+                  onChange={(name, value) => setData((current) => ({ ...current, [name]: value }))}
                 />
               </QuestionGroup>
             ),
@@ -167,6 +204,18 @@ export function App() {
         <button type="button" aria-pressed={showing === 'form'} onClick={() => setShowing('form')}>Questions</button>
         <button type="button" aria-pressed={showing === 'schema'} onClick={() => setShowing('schema')}>Schema</button>
       </div>
+
+      {importing && (
+        <ImportDialog
+          replacing={!isBlank(data)}
+          onImport={(imported) => replaceAll(imported, 'Schema imported.')}
+          onClose={() => {
+            setImporting(false);
+            // The link that opened it goes once there are answers, and focus with it.
+            if (document.activeElement === document.body) formPane.current?.querySelector<HTMLElement>('h2')?.focus();
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -185,9 +234,3 @@ function QuestionGroup({ group, startOpen, children }: { group: Group; startOpen
     </details>
   );
 }
-
-const Chevron = () => (
-  <svg className="chevron" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
-    <path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-  </svg>
-);

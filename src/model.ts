@@ -267,18 +267,6 @@ export const blankForm: FormData = {
   loyaltyUrl: '', loyaltyTiers: [],
 };
 
-/** Rebuild saved answers, ignoring anything whose shape no longer matches. */
-export function restoreForm(saved: unknown): FormData {
-  if (typeof saved !== 'object' || saved === null) return blankForm;
-  const source = saved as Record<string, unknown>;
-  const entries = Object.entries(blankForm).map(([key, blank]) => {
-    const value = source[key];
-    const matches = Array.isArray(blank) ? Array.isArray(value) : typeof value === typeof blank;
-    return [key, matches ? value : blank];
-  });
-  return Object.fromEntries(entries) as FormData;
-}
-
 /** True when nothing has been answered in a value (rows ignore their own id). */
 export function isEmpty(value: unknown): boolean {
   if (value === undefined || value === null || value === false) return true;

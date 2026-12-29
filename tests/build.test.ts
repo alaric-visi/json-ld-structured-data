@@ -2,12 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { runChecks } from '../src/checks';
 import { exampleForm } from '../src/example';
 import { newLines } from '../src/lineDiff';
-import { blankForm, restoreForm, type FormData } from '../src/model';
+import { blankForm, type FormData } from '../src/model';
 import * as options from '../src/options';
 import { sections, type Field } from '../src/questions';
+import { restoreForm } from '../src/saved';
 import { buildSchema } from '../src/schema/build';
 import { toScriptTag } from '../src/schema/json';
 import { formatProblem, homepageUrl, isIsoDate, tidyUrl } from '../src/validate';
+import { everyExtra } from './everyExtra';
 import { enumMemberExists, hasProperty, isA, typeExists } from './vocabulary';
 
 type Node = Record<string, any>;
@@ -47,16 +49,6 @@ function vocabularyErrors(schema: unknown): string[] {
 }
 
 const allTypes = options.organizationTypes.flatMap((g) => g.options.map((o) => o.value));
-
-const everyExtra: Partial<FormData> = {
-  ...exampleForm,
-  faxNumber: '+44 117 496 0001', employees: '18',
-  facebook: 'https://facebook.com/x', taxID: '1', leiCode: '529900T8BM49AURSDO55', gln: '1234567890123',
-  naics: '455110', tickerSymbol: 'LSE: X', nonprofitStatus: 'UKTrust', iso6523Codes: ['9932:GB1'],
-  publishingPrinciples: '/p', correctionsPolicy: '/c', actionableFeedbackPolicy: '/f',
-  ownershipFundingInfo: '/o', unnamedSourcesPolicy: '/u', masthead: '/m', missionCoverage: '/mc',
-  verificationPolicy: '/v',
-};
 
 describe('vocabulary', () => {
   it('is loaded', () => {

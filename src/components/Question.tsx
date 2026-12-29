@@ -5,6 +5,7 @@ import {
   isGroupOption, type ChoicesField, type Field, type ListField, type RowsField, type SelectField,
   type TextField, type ToggleField,
 } from '../questions';
+import { newId } from '../saved';
 import { formatProblem } from '../validate';
 
 type Props<F> = {
@@ -255,8 +256,6 @@ function ListQuestion({ field, id, value, onChange }: Props<ListField<any>>) {
     </Frame>
   );
 }
-
-const newId = () => Math.random().toString(36).slice(2, 10);
 
 function RowsQuestion({ field, id, value, data, onChange }: Props<RowsField<any>>) {
   const entries = value as Array<Row & Record<string, unknown>>;

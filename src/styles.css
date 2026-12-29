@@ -67,7 +67,9 @@ header {
 }
 h1 { font-size: 1.375rem; line-height: 1.2; letter-spacing: -0.03em; }
 .header-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.undo { font-size: 0.9375rem; color: var(--muted); margin-inline-end: 8px; }
+.undo { max-width: 240px; font-size: 0.9375rem; line-height: 1.3; color: var(--muted); margin-inline-end: 8px; text-wrap: balance; }
+/* Out of the way but not hidden, so screen readers announce the next message. */
+.undo:empty { position: absolute; }
 nav { grid-area: nav; overflow-y: auto; padding: 32px 0 24px 32px; }
 main { grid-area: form; overflow-y: auto; padding: 32px var(--gutter); position: relative; }
 nav, main, .code, .checks { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
@@ -87,6 +89,48 @@ nav, main, .code, .checks { scrollbar-width: thin; scrollbar-color: var(--line) 
 .primary:hover { background: light-dark(#3d3d3d, #d0d0ce); }
 .add { white-space: normal; }
 .link { border: 0; padding: 0; background: none; color: var(--ochre); text-decoration: underline; text-underline-offset: 3px; }
+
+/* Answers menu: placed below its button, but lined up with the edge of the header. */
+header { position: relative; }
+.menu > .quiet { display: inline-flex; align-items: center; gap: 8px; }
+[aria-expanded='true'] > .chevron { rotate: 180deg; }
+.menu-list {
+  position: absolute; z-index: 2; right: var(--gutter); width: min(320px, calc(100% - 2 * var(--gutter)));
+  margin-top: 8px; padding: 8px; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--field); box-shadow: 0 12px 32px rgb(0 0 0 / 0.14);
+}
+.menu-list p { padding: 8px 12px; }
+.menu-list button {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+  width: 100%; min-height: 42px; padding: 10px 12px; border: 0; border-radius: 6px; background: none; text-align: start;
+}
+.menu-list button:hover:enabled { background: var(--raised); }
+.menu-list button:focus-visible { outline-offset: -2px; }
+.menu-list [role='group'], .menu-list .last { margin-top: 8px; border-top: 1px solid var(--line); }
+.menu-list .last { border-radius: 0 0 6px 6px; }
+.menu-title { font-size: 0.9375rem; color: var(--ochre); }
+.menu-list .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.when { flex: none; font-size: 0.875rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* Import dialog */
+dialog {
+  width: min(640px, calc(100% - 32px)); max-height: calc(100dvh - 32px); padding: 28px;
+  border: 1px solid var(--line); border-radius: 12px; overflow-y: auto;
+  background: var(--page); color: var(--ink); box-shadow: 0 12px 32px rgb(0 0 0 / 0.14);
+}
+dialog::backdrop { background: rgb(0 0 0 / 0.45); }
+dialog h2 { font-size: 1.75rem; line-height: 1.15; letter-spacing: -0.03em; color: var(--ochre); }
+dialog h2 + p { margin-top: 12px; color: var(--muted); text-wrap: pretty; }
+dialog label { display: block; margin-block: 24px 8px; font-weight: 500; }
+dialog textarea { display: block; height: 240px; max-height: 45dvh; field-sizing: fixed; resize: none; font: 400 0.875rem/1.5 var(--mono); }
+dialog .problem { margin-top: 8px; }
+dialog dl { max-height: 40dvh; margin: 20px 0 0; overflow-y: auto; border-block: 1px solid var(--line); scrollbar-width: thin; }
+dl > div { padding: 10px 0; }
+dl > div + div { border-top: 1px solid var(--line); }
+dt { font: 400 0.8125rem/1.5 var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+dd { margin: 0; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.dialog-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 24px; }
+.dialog-foot .hint { flex: 1 1 200px; }
 
 /* Section list */
 nav ol { border-bottom: 1px solid var(--line); }
@@ -265,7 +309,7 @@ input[type='checkbox'] { width: 18px; height: 18px; margin: 0; accent-color: var
   .showing-schema { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); grid-template-areas: 'panel' 'switch'; }
   .showing-schema > :is(header, nav, main) { display: none; }
   header { padding: 16px var(--gutter) 12px; }
-  .undo { order: 1; flex-basis: 100%; }
+  .undo { order: 1; flex-basis: 100%; max-width: none; }
   main { padding-block: 28px; }
   .panel { margin: 8px 8px 0; }
   .panel-bar, .panel-foot { padding: 12px; }

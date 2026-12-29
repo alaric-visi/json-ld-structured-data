@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Check } from '../checks';
+import { downloadFile } from '../download';
 import { newLines } from '../lineDiff';
 import { toScriptTag } from '../schema/json';
 
@@ -32,14 +33,7 @@ export function SchemaPanel({ json, checks, tab, onTab, onVisit }: {
     }
   };
 
-  const download = () => {
-    const url = URL.createObjectURL(new Blob([output], { type: 'text/plain' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = asTag ? 'homepage-schema.html' : 'homepage-schema.json';
-    link.click();
-    URL.revokeObjectURL(url);
-  };
+  const download = () => downloadFile(asTag ? 'homepage-schema.html' : 'homepage-schema.json', output);
 
   return (
     <section className="panel" aria-label="Generated schema">
