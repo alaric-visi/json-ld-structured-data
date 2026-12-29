@@ -150,7 +150,7 @@ The test suite (`tests/build.test.ts` + `tests/vocabulary.ts`) contains **120 te
 ├── tsconfig.json               # Strict TypeScript configuration
 ├── docs/screenshots/           # README screenshots
 ├── src/
-│   ├── main.tsx                # Entry point and Atkinson Hyperlegible font imports
+│   ├── main.tsx                # Entry point and font imports
 │   ├── App.tsx                 # Top-level state, localStorage sync, undo, section navigation
 │   ├── model.ts                # FormData types, blankForm, restoreForm, isEmpty
 │   ├── questions.ts            # Declarative 10-section questionnaire definition
@@ -159,7 +159,7 @@ The test suite (`tests/build.test.ts` + `tests/vocabulary.ts`) contains **120 te
 │   ├── checks.ts               # Two-tier ("fix" / "add") schema diagnostics
 │   ├── lineDiff.ts             # Line-level diff calculator for live code highlighting
 │   ├── example.ts              # Complete sample organisation ("Tidewater Home")
-│   ├── styles.css              # Responsive dark theme and typography styles
+│   ├── styles.css              # Design tokens, light/dark themes and responsive layout
 │   ├── schema/
 │   │   ├── build.ts            # Core FormData → JSON-LD @graph compiler
 │   │   └── json.ts             # Recursive pruner, @id refs, enum IRIs, script tag escaper
@@ -183,6 +183,6 @@ To add a new question:
 
 ## Tech Stack
 
-- **UI**: React 19, TypeScript 7, Atkinson Hyperlegible Next & Mono (`@fontsource-variable/*`)
+- **UI**: React 19, TypeScript 7, Host Grotesk & Geist Mono (`@fontsource-variable/*`)
 - **Build**: Vite 8 (`@vitejs/plugin-react`)
 - **Testing & Vocabulary**: Vitest 5, `schema-dts`

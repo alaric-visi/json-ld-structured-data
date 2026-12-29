@@ -108,7 +108,8 @@ export function App() {
             return (
               <li key={s.id}>
                 <button type="button" aria-current={index === step ? 'step' : undefined} onClick={() => goTo(index)}>
-                  <span>{s.title}</span>
+                  <span className="number" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
+                  <span className="title">{s.title}</span>
                   {count > 0 && (
                     <span className={fixes ? 'count fix' : 'count'}>
                       {count}
@@ -124,7 +125,10 @@ export function App() {
 
       <main ref={formPane}>
         <div className="section" key={`${section.id}-${edition}`}>
-          <h2 tabIndex={-1}>{section.title}</h2>
+          <h2 tabIndex={-1}>
+            {/* The bright part of the underline marks how far through the sections this one is. */}
+            <span style={{ '--at': step / (sections.length - 1) } as React.CSSProperties}>{section.title}</span>
+          </h2>
           <p className="intro">{section.intro}{step === 0 && ' Every question is optional, and your answers stay in this browser.'}</p>
 
           {section.groups.map((group) =>
@@ -175,9 +179,15 @@ function QuestionGroup({ group, startOpen, children }: { group: Group; startOpen
   }
   return (
     <details className="group" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary><h3>{group.title}</h3></summary>
+      <summary><h3>{group.title}</h3><Chevron /></summary>
       {intro}
       {children}
     </details>
   );
 }
+
+const Chevron = () => (
+  <svg className="chevron" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
+    <path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
