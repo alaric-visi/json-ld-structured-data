@@ -208,7 +208,8 @@ export function App() {
       {importing && (
         <ImportDialog
           replacing={!isBlank(data)}
-          onImport={(imported) => replaceAll(imported, 'Schema imported.')}
+          onImport={({ data: imported, codesAdded }) =>
+            replaceAll(imported, codesAdded > 0 ? 'Schema imported. Country codes added to phone numbers.' : 'Schema imported.')}
           onClose={() => {
             setImporting(false);
             // The link that opened it goes once there are answers, and focus with it.

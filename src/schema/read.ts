@@ -1,16 +1,17 @@
-import { isEmpty, blankForm, type FormData, type HoursRow, type OfferingRow, type PersonRow, type ShippingRow } from '../model';
+import { isEmpty, blankForm, type FormData, type HoursRow, type LocationRow, type OfferingRow, type PersonRow, type ShippingRow } from '../model';
 import * as options from '../options';
 import { newId, restoreForm } from '../saved';
 import { homepageUrl, toNumber } from '../validate';
 import {
-  asCountry, asDate, asDay, asEmail, asHoursLine, asLanguage, asMember, asName, asQuantity, asText, asTime, asUrl,
+  asAddressCountry, asCountry, asDate, asDay, asEmail, asHoursLine, asLanguage, asMember, asName, asPlace, asQuantity, asText, asTime, asUrl,
   type Convert,
 } from './convert';
+import { addCountryCodes } from './phone';
 import { blocksIn, isObject, listOf, parseBlock, topLevel, typesOf, visitObjects, type Values } from './parse';
 
 /** Something in the schema that no question asks for, or no answer can hold. */
 export type LeftOut = { path: string; value: string };
-export type Imported = { data: FormData; answers: number; leftOut: LeftOut[] };
+export type Imported = { data: FormData; answers: number; codesAdded: number; leftOut: LeftOut[] };
 
 const orgTypes = new Set(options.organizationTypes.flatMap((group) => group.options.map((o) => o.value)));
 const nonprofitStatuses = options.nonprofitStatuses.flatMap((group) => group.options);
@@ -41,14 +42,14 @@ export function readSchema(text: string): Imported | { problem: string } {
   }
   const graph = new Graph(parsed);
   if (parsed.length < blocks.length) graph.leave('Unreadable block', 'Not valid JSON');
-  const data = restoreForm(readAnswers(graph));
+  const { data, codesAdded } = addCountryCodes(restoreForm(readAnswers(graph)));
   const answers = Object.entries(data).filter(([name, value]) =>
     name === 'orgType' ? value !== blankForm.orgType : !isEmpty(value)).length;
   if (answers === 0) {
     const types = [...new Set(graph.roots.flatMap(typesOf))].slice(0, 5).join(', ');
     return { problem: `That schema doesn’t describe an organisation or its website.${types ? ` It’s about: ${types}.` : ''}` };
   }
-  return { data, answers, leftOut: graph.summary() };
+  return { data, answers, codesAdded, leftOut: graph.summary() };
 }
 
 /** All the pasted nodes, joined up by @id, and a note of what has been read. */
@@ -162,9 +163,18 @@ class Thing {
   /** Expected links back to other parts of the graph, which build.ts always makes. */
   links(key: string, ...targets: Array<Values | undefined>) {
     for (const value of this.all(key)) {
+      // The website is often given as an address alone.
+      if (asText(value) && targets.some((target) => siteOf(target) && siteOf(target) === siteOf({ url: value }))) continue;
       const isReference = isObject(value) && Object.keys(value).every((k) => k.startsWith('@'));
       if (!isReference && !targets.includes(value as Values)) this.leave(key, value);
     }
+  }
+
+  /** Ignore a property that only repeats something already read. */
+  ignoreIf(key: string, repeated: string) {
+    const said = (value: unknown) => (asUrl(value) ?? '').toLowerCase().replace(/\/$/, '');
+    if (repeated && this.all(key).every((value) => said(value) === said(repeated))) return;
+    this.all(key).forEach((value) => this.leave(key, value));
   }
 
   ignore = (...keys: string[]) => keys.forEach((key) => this.asked.add(key));
@@ -197,7 +207,8 @@ const sameName = (a: Values, b: Values) => {
   const [x, y] = [a, b].map((node) => asText(listOf(node.name)[0])?.toLowerCase());
   return x !== undefined && y !== undefined ? x === y : siteOf(a) !== undefined && siteOf(a) === siteOf(b);
 };
-const siteOf = (node: Values | undefined) => homepageUrl(asUrl(listOf(node?.url)[0]) ?? '')?.replace(/\/$/, '');
+const siteOf = (node: Values | undefined) => homepageUrl(asUrl(listOf(node?.url)[0]) ?? '')
+  ?.replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, '').toLowerCase();
 
 function readAnswers(graph: Graph): Partial<FormData> {
   const isOrg = (value: unknown): value is Values =>
@@ -207,7 +218,7 @@ function readAnswers(graph: Graph): Partial<FormData> {
   const linked = (node: Values | undefined, ...keys: string[]) =>
     keys.flatMap((key) => listOf(node?.[key])).map((value) => graph.resolve(value)).filter(isOrg);
 
-  const website = [...graph.roots, ...graph.everything].find((node) => typesOf(node).includes('WebSite'));
+  let website = [...graph.roots, ...graph.everything].find((node) => typesOf(node).includes('WebSite'));
   const pages = graph.roots.filter((node) => typesOf(node).some((type) => type.endsWith('Page')));
 
   const richest = (nodes: Values[]) => [...nodes].sort((a, b) => Object.keys(b).length - Object.keys(a).length);
@@ -223,24 +234,63 @@ function readAnswers(graph: Graph): Partial<FormData> {
     if (org && sameName(org, other)) graph.merge(org, other, typesOf(org)[0] ?? 'Organization');
   }
 
+  if (org && org === website) website = splitWebsite(org);
+  else if (org && website) moveDetails(website, org);
+  if (org && !org.aggregateRating) {
+    // Some sites describe their rating on its own, and point it back at themselves.
+    const rating = graph.roots.find((node) => typesOf(node).includes('AggregateRating')
+      && listOf(node.itemReviewed).map((item) => graph.resolve(item)).some((item) => item === org || (isObject(item) && sameName(item, org))));
+    if (rating) org.aggregateRating = rating;
+  }
+
   const home = siteOf(website) ?? siteOf(org);
   const page = pages.find((node) => !home || !siteOf(node) || siteOf(node) === home);
 
   const data: Partial<FormData> = {};
-  const answer = (answers: Partial<FormData>) => {
+  const answer: Answer = (answers, path) => {
     for (const [key, value] of Object.entries(answers)) {
-      if (isEmpty(data[key as keyof FormData]) && !isEmpty(value)) Object.assign(data, { [key]: value });
+      const known = data[key as keyof FormData];
+      if (isEmpty(value)) continue;
+      if (isEmpty(known)) Object.assign(data, { [key]: value });
+      else if (withoutIds(known) !== withoutIds(value)) graph.leave(path, JSON.parse(withoutIds(value)));
     }
   };
-  if (org) graph.read(org, 'Organization', (t) => (answer(readOrganization(t, data, answer)), true));
-  if (website) graph.read(website, 'WebSite', (t) => (answer(readWebsite(t, org)), true));
-  if (page) graph.read(page, 'WebPage', (t) => (answer(readPage(t, org, website)), true));
+  if (org) graph.read(org, 'Organization', (t) => (answer(readOrganization(t, data, answer, website), t.path), true));
+  if (website) graph.read(website, 'WebSite', (t) => (answer(readWebsite(t, org), 'WebSite.inLanguage'), true));
+  if (page) graph.read(page, 'WebPage', (t) => (answer(readPage(t, org, website, data), 'WebPage.inLanguage'), true));
   // The website's own address is the best guide to the homepage's.
-  const siteUrl = [website, org, page].map((node) => asUrl(listOf(node?.url)[0])).find(Boolean);
+  const siteUrl = [website, org, page].map((node) => asUrl(listOf(node?.url)[0])).find((url) => url && homepageUrl(url));
   if (siteUrl) data.siteUrl = siteUrl;
-  if (org?.url && siteOf(org) !== siteOf({ url: siteUrl })) graph.leave('Organization.url', org.url);
+  if (org?.url && (!siteUrl || siteOf(org) !== siteOf({ url: siteUrl }))) graph.leave('Organization.url', org.url);
+  if (website?.url && !siteUrl) graph.leave('WebSite.url', website.url);
   return data;
 }
+
+/** Some sites give the website and the organisation one @id, which makes them one node. */
+function splitWebsite(both: Values): Values {
+  const website: Values = { '@type': ['WebSite'], name: both.name, url: both.url };
+  for (const key of ['inLanguage', 'potentialAction', 'copyrightYear', 'copyrightHolder', 'usageInfo', 'publisher']) {
+    if (key in both) website[key] = both[key];
+    delete both[key];
+  }
+  both['@type'] = typesOf(both).filter((type) => type !== 'WebSite');
+  return website;
+}
+
+/** Contact details and profiles given for the website are the organisation's. */
+function moveDetails(website: Values, org: Values) {
+  for (const key of ['sameAs', 'logo', 'address', 'telephone', 'email']) {
+    if (!(key in website)) continue;
+    const [here, there] = [listOf(website[key]), listOf(org[key])];
+    if (key === 'sameAs') org[key] = [...new Set([...there, ...here])];
+    else if (there.length === 0) org[key] = website[key];
+    else if (comparable(here) !== comparable(there)) continue;
+    delete website[key];
+  }
+}
+
+type Answer = (answers: Partial<FormData>, path: string) => void;
+const withoutIds = (value: unknown) => JSON.stringify(value, (key, inner) => (key === 'id' ? undefined : inner));
 
 type Image = { url: string; width: string; height: string; caption: string };
 
@@ -257,37 +307,48 @@ function readWebsite(t: Thing, org?: Values): Partial<FormData> {
   t.ignore('url');
   t.links('publisher', org);
   t.links('copyrightHolder', org);
-  const [searchUrl = ''] = t.things('potentialAction', (action) => {
-    if (!action.is('SearchAction')) return undefined;
-    const template = action.one('target', (v) => asText(v) ?? (isObject(v) ? asText(listOf(v.urlTemplate)[0]) : undefined));
-    const input = action.all('query-input')[0];
-    const name = (isObject(input) ? asText(input.valueName) : /name=(\S+)/.exec(asText(input) ?? '')?.[1]) ?? 'search_term_string';
-    const url = template.replace(`{${name}}`, '{search_term_string}');
-    return url.includes('{search_term_string}') ? url : undefined;
-  }, 1);
   return {
     siteName: t.one('name'),
     siteAlternateNames: t.every('alternateName', asText),
     language: t.one('inLanguage', asLanguage),
     copyrightYear: t.one('copyrightYear'),
     termsUrl: t.one('usageInfo', asUrl),
-    searchUrl,
+    searchUrl: readSearch(t),
   };
 }
 
-function readPage(t: Thing, org?: Values, website?: Values): Partial<FormData> {
+function readSearch(t: Thing): string {
+  const [searchUrl = ''] = t.things('potentialAction', (action) => {
+    if (!action.is('SearchAction')) return undefined;
+    const template = action.one('target', (v) => asText(v) ?? (isObject(v) ? asText(listOf(v.urlTemplate)[0]) : undefined));
+    const input = action.all('query-input')[0];
+    const name = (isObject(input) ? asText(input.valueName) : /name=(\S+)/.exec(asText(input) ?? '')?.[1]) ?? 'search_term_string';
+    const url = template.replace(`{${name}}`, '{search_term_string}');
+    // Sometimes written where query-input should be.
+    action.ignoreIf('query', `required name=${name}`);
+    return url.includes('{search_term_string}') ? url : undefined;
+  }, 1);
+  return searchUrl;
+}
+
+function readPage(t: Thing, org?: Values, website?: Values, data?: Partial<FormData>): Partial<FormData> {
   t.ignore('url');
-  t.links('isPartOf', website);
+  t.links('isPartOf', website, org);
   t.links('about', org);
   t.links('mainEntity', org);
   t.links('publisher', org);
+  t.ignoreIf('mainEntityOfPage', asUrl(listOf(t.raw.url)[0]) ?? data?.siteUrl ?? asUrl(listOf(website?.url)[0]) ?? '');
+  const pageTitle = t.one('name') || t.one('headline');
+  t.ignoreIf('headline', pageTitle);
   const image = t.things('primaryImageOfPage', readImage, 1)[0] ?? t.things('image', readImage, 1)[0];
   for (const key of ['image', 'thumbnailUrl']) {
     // Usually the same picture again.
     for (const value of t.all(key)) if (asUrl(value) !== image?.url) t.leave(key, value);
   }
   return {
-    pageTitle: t.one('name'),
+    pageTitle,
+    // Belongs to the website here, so it only fills a gap.
+    copyrightYear: data?.copyrightYear ? '' : t.one('copyrightYear'),
     pageDescription: t.one('description'),
     language: t.one('inLanguage', asLanguage),
     pageImage: image?.url,
@@ -302,10 +363,14 @@ function readPage(t: Thing, org?: Values, website?: Values): Partial<FormData> {
 
 const readLinkedOrg = (t: Thing) => {
   const name = t.one('name');
-  return name ? { id: newId(), name, url: t.one('url', asUrl) } : undefined;
+  const url = t.one('url', asUrl);
+  if (!name) return undefined;
+  t.ignoreIf('legalName', name);
+  t.ignoreIf('sameAs', url);
+  return { id: newId(), name, url };
 };
 
-function readOrganization(t: Thing, data: Partial<FormData>, answer: (answers: Partial<FormData>) => void): Partial<FormData> {
+function readOrganization(t: Thing, data: Partial<FormData>, answer: Answer, website?: Values): Partial<FormData> {
   t.ignore('url', 'mainEntityOfPage');
   const orgType = readType(t);
   const local = options.isLocalBusiness(orgType);
@@ -318,10 +383,17 @@ function readOrganization(t: Thing, data: Partial<FormData>, answer: (answers: P
     for (const key of ['width', 'height', 'caption'] as const) if (image[key]) t.leave(`image.${key}`, image[key]);
   }
 
-  const [address] = t.things('address', readAddress, 1);
-  answer({ ...address });
-  answer(readPremises(t));
-  readLocations(t, name, data, answer);
+  const [address, ...otherAddresses] = t.things('address', (place) => {
+    const found = readAddress(place);
+    return found && { ...found, name: place.one('name') };
+  });
+  if (address) {
+    const { name: addressName, ...main } = address;
+    if (addressName && addressName !== name) t.leave('address.name', addressName);
+    answer(main, 'Organization.address');
+  }
+  answer(readPremises(t), 'Organization');
+  readLocations(t, name, data, answer, otherAddresses);
 
   const [size] = t.things('numberOfEmployees', readRange, 1);
   const [parent] = t.things('parentOrganization', readLinkedOrg, 1);
@@ -333,6 +405,7 @@ function readOrganization(t: Thing, data: Partial<FormData>, answer: (answers: P
   const derived = [`0060:${duns.replaceAll('-', '')}`, `0199:${leiCode}`, `0088:${gln}`];
 
   return {
+    searchUrl: website?.potentialAction ? '' : readSearch(t),
     orgType,
     orgName: name,
     legalName: t.one('legalName'),
@@ -346,7 +419,7 @@ function readOrganization(t: Thing, data: Partial<FormData>, answer: (answers: P
     images: images.map((image) => image.url),
 
     foundingDate: t.one('foundingDate', asDate),
-    foundingLocation: t.one('foundingLocation', asName),
+    foundingLocation: t.one('foundingLocation', asPlace),
     people: readPeople(t),
     ...size,
     parentName: parent?.name,
@@ -371,7 +444,7 @@ function readOrganization(t: Thing, data: Partial<FormData>, answer: (answers: P
       const place = area.one('name');
       if (!place) return undefined;
       const areaType = options.areaTypes.map((o) => o.value).find((type) => type !== 'Place' && area.is(type))
-        ?? (area.is('State') ? 'AdministrativeArea' : asCountry(place) ? 'Country' : 'Place');
+        ?? (area.is('State') ? 'AdministrativeArea' : asAddressCountry(place) ? 'Country' : 'Place');
       return { id: newId(), areaType, name: place };
     }),
 
@@ -460,7 +533,7 @@ function readAddress(t: Thing) {
     locality: t.one('addressLocality', asName),
     region: t.one('addressRegion', asName),
     postalCode: t.one('postalCode'),
-    country: t.one('addressCountry', asCountry),
+    country: t.one('addressCountry', asAddressCountry),
   };
   return Object.values(address).some(Boolean) ? address : undefined;
 }
@@ -510,7 +583,15 @@ function groupDays(rows: HoursRow[]): HoursRow[] {
   return [...groups.values()];
 }
 
-function readLocations(t: Thing, orgName: string, data: Partial<FormData>, answer: (answers: Partial<FormData>) => void) {
+const blankSite = { name: '', telephone: '', url: '', street: '', locality: '', region: '', postalCode: '', country: '' };
+const readSite = (t: Thing) => {
+  const [address] = t.things('address', readAddress, 1);
+  return { ...blankSite, id: newId(), name: t.one('name'), telephone: t.one('telephone'), url: t.one('url', asUrl), ...address };
+};
+
+function readLocations(
+  t: Thing, orgName: string, data: Partial<FormData>, answer: Answer, otherAddresses: Array<Partial<LocationRow>>,
+) {
   const mainAddress = () => JSON.stringify([data.street, data.locality, data.region, data.postalCode, data.country].map((v) => v ?? ''));
   let mainFound = false;
   const sites = t.things('location', (place) => {
@@ -519,19 +600,34 @@ function readLocations(t: Thing, orgName: string, data: Partial<FormData>, answe
     const hasAddress = Boolean(data.street || data.locality || data.postalCode);
     const ownName = !name || name === orgName;
     const isMain = !mainFound
-      && (premisesKeys.some(place.has) || (ownName && !hasAddress))
+      && (premisesKeys.some(place.has) || (ownName && (!hasAddress || address !== undefined)))
       && (!address || !hasAddress || JSON.stringify(Object.values(address)) === mainAddress());
     if (isMain) {
       mainFound = true;
-      answer({ ...address });
-      answer(readPremises(place));
+      answer({ ...address }, 'Organization.location.address');
+      answer(readPremises(place), 'Organization.location');
       if (!ownName) place.leave('name', name);
       return 'main' as const;
     }
-    const blank = { street: '', locality: '', region: '', postalCode: '', country: '' };
-    return { id: newId(), name, telephone: place.one('telephone'), url: place.one('url', asUrl), ...(address ?? blank) };
+    return readSite(place);
   });
-  answer({ locations: sites.filter((site) => site !== 'main') });
+  // Branches are also written as departments, or as businesses that name this one as their parent.
+  const branch = (site: Thing) => {
+    site.links('parentOrganization', t.raw);
+    site.links('branchOf', t.raw);
+    return site.has('address') ? readSite(site) : undefined;
+  };
+  const branches = t.things('department', branch);
+  for (const node of t.graph.roots) {
+    if (t.graph.used.has(node) || node === t.raw) continue;
+    const isBranch = ['parentOrganization', 'branchOf'].some((key) => listOf(node[key]).some((v) => t.graph.resolve(v) === t.raw));
+    const site = isBranch && t.graph.read(node, typesOf(node)[0], branch);
+    if (site) branches.push(site);
+  }
+  const known = sites.filter((site) => site !== 'main');
+  const extra = [...otherAddresses.map((a) => ({ ...blankSite, ...a, id: newId() })), ...branches];
+  const isKnown = (site: LocationRow) => known.some((k) => withoutIds(k) === withoutIds(site));
+  answer({ locations: [...known, ...extra.filter((site) => !isKnown(site))] }, 'Organization.location');
 }
 
 function readRange(t: Thing): Partial<FormData> | undefined {

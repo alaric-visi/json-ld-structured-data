@@ -21,9 +21,9 @@ export function parseBlock(block: string): unknown {
     block
       .replace(/^[\s/*]*(?:<!--|<!\[CDATA\[)[\s/*]*/, '')
       .replace(/[\s/*]*(?:-->|\]\]>)[\s/*]*$/, '')
-      .replace(/[\u0000-\u001f]/g, ' ')
       // Strings are matched first, so only commas outside them are removed.
-      .replace(/"(?:\\.|[^"\\])*"|,(?=\s*[}\]])/g, (match) => (match === ',' ? '' : match));
+      .replace(/"(?:\\[^]|[^"\\])*"|,(?=\s*[}\]])/g, (match) => (match === ',' ? '' : joinLines(match)))
+      .replace(/[\u0000-\u001f]/g, ' ');
   for (const text of [() => block, repaired]) {
     try {
       const value: unknown = JSON.parse(text());
@@ -35,15 +35,27 @@ export function parseBlock(block: string): unknown {
   return undefined;
 }
 
-const entities: Record<string, string> = { amp: '&', quot: '"', apos: "'", lt: '<', gt: '>', nbsp: ' ' };
+/** Text that something has wrapped. A web address is joined back up with no space. */
+const joinLines = (text: string) =>
+  text.replace(/\\?[ \t]*[\r\n]\s*/g, /^"\s*https?:\/\//i.test(text) ? '' : ' ');
+
+const entities: Record<string, string> = {
+  amp: '&', quot: '"', apos: "'", lt: '<', gt: '>', nbsp: ' ', lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”',
+  ndash: '–', mdash: '—', hellip: '…', pound: '£', euro: '€', copy: '©', reg: '®', trade: '™',
+};
 
 /** Some plugins escape text for HTML, although nothing in a script is unescaped. */
 const decode = (text: string) =>
-  text.replace(/&(?:#(\d{1,7})|#x([\da-f]{1,6})|(amp|quot|apos|lt|gt|nbsp));/gi, (whole, decimal, hex, name) => {
-    if (name) return entities[name.toLowerCase()];
+  text.replace(/&(?:#(\d{1,7})|#x([\da-f]{1,6})|([a-z]+));/gi, (whole, decimal, hex, name) => {
+    if (name) return entities[name.toLowerCase()] ?? whole;
     const code = decimal ? Number(decimal) : parseInt(hex, 16);
     return code <= 0x10ffff ? String.fromCodePoint(code) : whole;
   });
+
+/** Plural names that schema.org has retired, but still recognises. */
+const retired: Record<string, string> = {
+  founders: 'founder', employees: 'employee', members: 'member', contactPoints: 'contactPoint', awards: 'award',
+};
 
 const withoutPrefix = (name: string) => name.replace(/^(?:https?:\/\/schema\.org\/|schema:)/i, '');
 
@@ -53,12 +65,15 @@ function plain(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(plain);
   if (!isObject(value)) return value;
   for (const wrapper of ['@value', '@list', '@set']) if (wrapper in value) return plain(value[wrapper]);
-  return Object.fromEntries(
-    Object.entries(value).map(([key, inner]) => [
-      withoutPrefix(key),
-      key === '@type' ? listOf(inner).map((type) => withoutPrefix(String(type))) : plain(inner),
-    ]),
-  );
+  const node: Values = {};
+  for (const [written, inner] of Object.entries(value)) {
+    const name = withoutPrefix(written);
+    const key = Object.hasOwn(retired, name) ? retired[name] : name;
+    const read = key === '@type' ? listOf(inner).map((type) => withoutPrefix(String(type))) : plain(inner);
+    // Two spellings of one name are two lots of values.
+    node[key] = Object.hasOwn(node, key) ? [...listOf(node[key]), ...listOf(read)] : read;
+  }
+  return node;
 }
 
 export const typesOf = (node: Values) => listOf(node['@type']).map(String);

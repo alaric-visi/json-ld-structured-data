@@ -1,11 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import type { FormData } from '../model';
 import { readSchema, type Imported } from '../schema/read';
 
 /** Paste schema in, then see what had nowhere to go. */
 export function ImportDialog({ replacing, onImport, onClose }: {
   replacing: boolean;
-  onImport: (data: FormData) => void;
+  onImport: (imported: Imported) => void;
   onClose: () => void;
 }) {
   const [problem, setProblem] = useState('');
@@ -26,7 +25,7 @@ export function ImportDialog({ replacing, onImport, onClose }: {
       field.current!.focus();
       return;
     }
-    onImport(result.data);
+    onImport(result);
     if (result.leftOut.length > 0) setImported(result);
     else dialog.current!.close();
   };
@@ -65,7 +64,7 @@ export function ImportDialog({ replacing, onImport, onClose }: {
   );
 }
 
-function Result({ id, imported: { answers, leftOut }, onDone }: { id: string; imported: Imported; onDone: () => void }) {
+function Result({ id, imported: { answers, codesAdded, leftOut }, onDone }: { id: string; imported: Imported; onDone: () => void }) {
   const [copied, setCopied] = useState('');
   const title = useRef<HTMLHeadingElement>(null);
   useEffect(() => title.current?.focus(), []);
@@ -83,7 +82,7 @@ function Result({ id, imported: { answers, leftOut }, onDone }: { id: string; im
     <div>
       <h2 id={`${id}-title`} ref={title} tabIndex={-1}>Schema imported</h2>
       <p>
-        {answers === 1 ? '1 answer' : `${answers} answers`} filled in. The parts below couldn’t be carried over, because
+        {answers === 1 ? '1 answer' : `${answers} answers`} filled in{codesAdded > 0 && ', with country codes added to phone numbers'}. The parts below couldn’t be carried over, because
         no question covers them or the value doesn’t fit. They won’t be in your new schema.
       </p>
       <dl tabIndex={0} aria-label="Not carried over">

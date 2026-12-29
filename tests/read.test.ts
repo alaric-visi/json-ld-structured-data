@@ -5,7 +5,9 @@ import * as options from '../src/options';
 import { buildSchema } from '../src/schema/build';
 import { asCountry, asDay, asHoursLine, asLanguage, asTime } from '../src/schema/convert';
 import { toScriptTag } from '../src/schema/json';
+import { withCountryCode } from '../src/schema/phone';
 import { readSchema, type Imported } from '../src/schema/read';
+import { formatProblem } from '../src/validate';
 import { everyExtra } from './everyExtra';
 
 const read = (schema: unknown): Imported => {
@@ -155,6 +157,93 @@ describe('reading schema from elsewhere', () => {
   });
 });
 
+// Each of these is a habit found on real homepages, with made-up details.
+describe('reading what real homepages do', () => {
+  const site = { '@type': 'WebSite', name: 'Acme', url: 'https://acme.test' };
+  const address = (streetAddress: string, addressCountry = 'GB') => ({ '@type': 'PostalAddress', streetAddress, addressCountry });
+
+  it('turns departments and branches into other sites', () => {
+    const result = read([
+      {
+        '@type': 'Organization', '@id': '#org', name: 'Acme', url: 'https://acme.test', address: [address('1 High St'), { ...address('2 Rue Neuve', 'France'), name: 'Paris' }],
+        department: [{ '@type': 'Restaurant', name: 'Leeds', address: address('3 Low Row', 'England'), servesCuisine: 'Thai' }, { '@type': 'Store', name: 'Online' }],
+      },
+      { '@type': ['EventVenue', 'Restaurant'], name: 'York', telephone: '+44 1', address: address('4 Mid St'), parentOrganization: { '@id': '#org' } },
+    ]);
+    expect(result.data.street).toBe('1 High St');
+    expect(result.data.locations).toMatchObject([
+      { name: 'Paris', street: '2 Rue Neuve', country: 'FR' }, { name: 'Leeds', street: '3 Low Row', country: 'GB' },
+      { name: 'York', street: '4 Mid St', telephone: '+44 1' },
+    ]);
+    expect(left(result)).toEqual(['Organization.department.servesCuisine: Thai', 'Organization.department: Online']);
+  });
+
+  it('does not list the main address again as another site', () => {
+    const result = org({ address: address('1 High St'), location: { '@type': 'Place', address: address('1 High St') } });
+    expect(result.data).toMatchObject({ street: '1 High St', locations: [] });
+  });
+
+  it('understands retired plural names', () => {
+    const result = org({ founder: 'Ann', founders: [{ '@type': 'Person', name: 'Bob' }], awards: 'Best' });
+    expect(result.data).toMatchObject({ people: [{ name: 'Ann' }, { name: 'Bob' }], awards: ['Best'] });
+    expect(left(result)).toEqual([]);
+  });
+
+  it('finds a site search on the organisation, whatever its words are called', () => {
+    const potentialAction = { '@type': 'SearchAction', target: 'https://acme.test/?q={query}', 'query-input': 'required name=query' };
+    expect(org({ potentialAction }).data.searchUrl).toBe('https://acme.test/?q={search_term_string}');
+  });
+
+  it('finds a rating that stands alone but is about the organisation', () => {
+    const rating = (name: string) => ({ '@type': 'AggregateRating', ratingValue: 4.8, reviewCount: 90, itemReviewed: { '@type': 'Organization', name } });
+    const acme = { '@type': 'Organization', name: 'Acme', url: 'https://acme.test' };
+    expect(read([rating('Acme'), acme]).data).toMatchObject({ ratingValue: '4.8', ratingCount: '90' });
+    expect(read([rating('Another'), acme]).data.ratingValue).toBe('');
+  });
+
+  it('does not take serving England to mean serving the whole UK', () => {
+    const contactPoint = { contactType: 'sales', email: 'a@acme.test', areaServed: ['England', 'United Kingdom'] };
+    const result = org({ contactPoint });
+    expect(result.data.contactPoints[0].areaServed).toEqual(['GB']);
+    expect(left(result)).toEqual(['Organization.contactPoint.areaServed: England']);
+  });
+
+  it('lists an address for the homepage that is not a full one', () => {
+    const result = org({ url: '/' });
+    expect(result.data.siteUrl).toBe('');
+    expect(left(result)).toEqual(['Organization.url: /']);
+  });
+
+  it('joins up text that was wrapped onto another line', () => {
+    const wrapped = '{"@type":"Organization","name":"Acme  \n Ltd","logo":"https://acme.test/lo  \n   go.png"}';
+    expect(read(wrapped).data).toMatchObject({ orgName: 'Acme Ltd', logo: 'https://acme.test/logo.png' });
+  });
+
+  it('gives the organisation the profiles listed for its website', () => {
+    const result = read([{ ...site, sameAs: ['https://x.com/acme'], telephone: '+44 1' }, { '@type': 'Organization', name: 'Acme', telephone: '+44 2' }]);
+    expect(result.data).toMatchObject({ x: 'https://x.com/acme', telephone: '+44 2' });
+    expect(left(result)).toEqual(['WebSite.telephone: +44 1']);
+  });
+
+  it('copes with a website and organisation that share an @id', () => {
+    const result = read([{ ...site, '@id': 'https://acme.test', inLanguage: 'en-GB' }, { ...site, '@id': 'https://acme.test', '@type': 'Bakery', telephone: '+44 1' }]);
+    expect(result.data).toMatchObject({ siteName: 'Acme', orgName: 'Acme', orgType: 'Bakery', language: 'en-GB', telephone: '+44 1' });
+    expect(left(result)).toEqual([]);
+  });
+
+  it('says nothing of differences that make no difference', () => {
+    const page = { '@type': 'WebPage', name: 'Home', headline: 'Home', url: 'https://acme.test/', mainEntityOfPage: 'https://acme.test', isPartOf: 'http://acme.test' };
+    const parentOrganization = { '@type': 'Organization', name: 'Big', legalName: 'Big', url: 'https://big.test', sameAs: 'https://big.test/' };
+    expect(left(read([site, page, { '@type': 'Organization', name: 'Acme', url: 'http://www.acme.test/', parentOrganization }]))).toEqual([]);
+  });
+
+  it('reads a founding place given only as an address, and curly quotes', () => {
+    const founded = { '@type': 'Place', address: { '@type': 'PostalAddress', addressLocality: 'Tring', addressCountry: 'England' } };
+    expect(org({ foundingLocation: founded, slogan: 'Bristol&rsquo;s &pound;1 &unknown;' }).data)
+      .toMatchObject({ foundingLocation: 'Tring, England', slogan: 'Bristol’s £1 &unknown;' });
+  });
+});
+
 describe('what could not be carried over', () => {
   it('lists properties that no question asks for', () => {
     expect(left(org({ knowsAbout: 'Tea', department: { '@type': 'Store', name: 'Shop' }, funder: 'Bank', address: { streetAddress: '1', postOfficeBoxNumber: '7' } })))
@@ -242,6 +331,46 @@ describe('text that cannot be used', () => {
       { '@type': 'Organization', '@id': '#b', name: 'B', parentOrganization: { '@id': '#a' } },
       { '@type': 'OfferCatalog', '@id': '#c', name: 'C', itemListElement: { '@id': '#c' } },
     ] })).not.toThrow();
+  });
+});
+
+describe('country codes for phone numbers', () => {
+  it('are added in the way each country writes them', () => {
+    const cases = [
+      ['020 7946 0000', 'GB', '+44 20 7946 0000'], ['(0117) 496 0000', 'GB', '+44 117 496 0000'], ['01174960000', 'GB', '+44 1174960000'],
+      ['0044 117 496 0000', 'GB', '+44 117 496 0000'], ['0800 123 4567', 'GB', '+44 800 123 4567'], ['01534 496000', 'JE', '+44 1534 496000'],
+      ['(617) 555-0100', 'US', '+1 617 555-0100'], ['1-800-555-0100', 'US', '+1 800-555-0100'], ['617.555.0100', 'CA', '+1 617.555.0100'],
+      ['01 99 00 12 34', 'FR', '+33 1 99 00 12 34'], ['030/12345678', 'DE', '+49 30 12345678'], ['06 1234 5678', 'IT', '+39 06 1234 5678'],
+      ['912 345 678', 'ES', '+34 912 345 678'],
+    ];
+    for (const [number, country, full] of cases) {
+      expect(withCountryCode(number, country), number).toBe(full);
+      expect(formatProblem('tel', full), full).toBeUndefined();
+    }
+  });
+
+  it('are not guessed at', () => {
+    const cases = [
+      ['+44 117 496 0000', 'GB'], ['+33 1 99 00 12 34', 'GB'], ['0033 1 99 00 12 34', 'GB'], ['020 7946 0000', ''], ['020 7946 0000', 'US'],
+      ['101', 'GB'], ['0117 496 0000 ext 5', 'GB'], ['1-800-FLOWERS', 'US'], ['020 7946 0000 / 020 7946 0001', 'GB'], ['1300 123 456', 'AU'],
+      ['022 1234567', 'BR'], ['', 'GB'], ['constructor', 'constructor'],
+    ];
+    for (const [number, country] of cases) expect(withCountryCode(number, country), `${number} ${country}`).toBe(number);
+  });
+
+  it('come from the address that each number belongs to', () => {
+    const at = (addressCountry?: string) => ({ '@type': 'PostalAddress', streetAddress: '1', addressCountry });
+    const number = '01 99 00 12 34';
+    const result = org({
+      telephone: '0117 496 0000', address: at('GB'),
+      location: [{ '@type': 'Place', name: 'Paris', telephone: number, address: at('FR') }, { '@type': 'Place', name: 'Unsaid', telephone: number, address: at() }],
+      contactPoint: [{ contactType: 'sales', telephone: '0117 496 0001' }, { contactType: 'export', telephone: number, areaServed: 'FR' }],
+    });
+    expect(result.data.telephone).toBe('+44 117 496 0000');
+    expect(result.data.locations.map((site) => site.telephone)).toEqual(['+33 1 99 00 12 34', number]);
+    expect(result.data.contactPoints.map((contact) => contact.telephone)).toEqual(['+44 117 496 0001', number]);
+    expect(result.codesAdded).toBe(3);
+    expect(org({ contactPoint: { contactType: 'sales', telephone: number, areaServed: 'FR' } }).data.contactPoints[0].telephone).toBe('+33 1 99 00 12 34');
   });
 });
 

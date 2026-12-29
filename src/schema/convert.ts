@@ -77,7 +77,7 @@ export const asHoursLine: Convert<Hours[]> = (value) => {
 };
 
 const countryAliases: Record<string, string> = {
-  uk: 'GB', gbr: 'GB', 'great britain': 'GB', england: 'GB', scotland: 'GB', wales: 'GB', 'northern ireland': 'GB',
+  uk: 'GB', gbr: 'GB', 'great britain': 'GB', uae: 'AE', 'south korea': 'KR', 'czech republic': 'CZ',
   usa: 'US', 'united states of america': 'US', irl: 'IE', 'republic of ireland': 'IE', aus: 'AU', can: 'CA',
   deu: 'DE', fra: 'FR', esp: 'ES', ita: 'IT', nld: 'NL', 'the netherlands': 'NL', holland: 'NL',
 };
@@ -94,6 +94,18 @@ const languageCodes = new Map(
   [...options.languageTags, ...'ru el hu cs ro bg hr sr sk sl lt lv et is mt fa he th vi id ms ta te gu mr sw'.split(' ')]
     .map((code) => [languageNames.of(code)?.toLowerCase(), code]),
 );
+/** The country an address is in. England is in the UK, although serving England is not serving the UK. */
+export const asAddressCountry: Convert<string> = (value) =>
+  asCountry(value) ?? (/^(england|scotland|wales|northern ireland)$/i.test(asName(value) ?? '') ? 'GB' : undefined);
+
+/** A place's name, or its address if that is all there is. */
+export const asPlace: Convert<string> = (value) => {
+  if (asName(value) || !isObject(value)) return asName(value);
+  const address = isObject(value.address) ? value.address : value;
+  return asText(value.address)
+    ?? (['addressLocality', 'addressRegion', 'addressCountry'].map((key) => asName(address[key])).filter(Boolean).join(', ') || undefined);
+};
+
 /** A language's code, from the code or its English name. */
 export const asLanguage: Convert<string> = (value) => {
   const candidates = isObject(value) ? [value.alternateName, value.identifier, value.name] : [value];

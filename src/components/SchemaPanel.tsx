@@ -2,9 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Check } from '../checks';
 import { downloadFile } from '../download';
 import { newLines } from '../lineDiff';
+import type { Platform } from '../install';
 import { toScriptTag } from '../schema/json';
+import { Install } from './Install';
 
-export type Tab = 'schema' | 'checks';
+export type Tab = 'schema' | 'checks' | 'install';
 
 export function SchemaPanel({ json, checks, tab, onTab, onVisit }: {
   json: string;
@@ -14,6 +16,7 @@ export function SchemaPanel({ json, checks, tab, onTab, onVisit }: {
   onVisit: (check: Check) => void;
 }) {
   const [asTag, setAsTag] = useState(true);
+  const [platform, setPlatform] = useState<Platform>('wordpress');
   const [notice, setNotice] = useState('');
   const output = asTag ? toScriptTag(json) : json;
   const fixes = checks.filter((check) => check.level === 'fix').length;
@@ -24,12 +27,12 @@ export function SchemaPanel({ json, checks, tab, onTab, onVisit }: {
     return () => clearTimeout(timer);
   }, [notice]);
 
-  const copy = async () => {
+  const copy = async (text: string) => {
     try {
-      await navigator.clipboard.writeText(output);
+      await navigator.clipboard.writeText(text);
       setNotice('Copied');
     } catch {
-      setNotice('Copying was blocked. Select the code and copy it by hand.');
+      setNotice('Copying was blocked. Copy the code by hand from the Schema tab.');
     }
   };
 
@@ -44,18 +47,33 @@ export function SchemaPanel({ json, checks, tab, onTab, onVisit }: {
             Checks
             {checks.length > 0 && <span className={fixes ? 'badge fix' : 'badge'}>{fixes || checks.length}</span>}
           </button>
+          <button type="button" aria-pressed={tab === 'install'} onClick={() => onTab('install')}>Add to site</button>
         </div>
-        <div className="panel-actions">
-          <button type="button" onClick={download}>Download</button>
-          <button type="button" className="primary" onClick={copy}>Copy</button>
-        </div>
+        {/* Each platform needs its own version, which the instructions copy. */}
+        {tab !== 'install' && (
+          <div className="panel-actions">
+            <button type="button" onClick={download}>Download</button>
+            <button type="button" className="primary" onClick={() => copy(output)}>Copy</button>
+          </div>
+        )}
       </div>
 
       <p className="notice" role="status">{notice}</p>
 
-      {tab === 'schema' ? <Code text={output} /> : <Checks checks={checks} onVisit={onVisit} />}
+      {tab === 'schema' && <Code text={output} />}
+      {tab === 'checks' && <Checks checks={checks} onVisit={onVisit} />}
+      {tab === 'install' && (
+        <Install
+          json={json}
+          fixes={fixes}
+          platform={platform}
+          onPlatform={setPlatform}
+          onCopy={copy}
+          onChecks={() => onTab('checks')}
+        />
+      )}
 
-      <div className="panel-foot">
+      {tab !== 'install' && <div className="panel-foot">
         <label className="toggle">
           <input type="checkbox" checked={asTag} onChange={(e) => setAsTag(e.target.checked)} />
           Include script tag
@@ -65,7 +83,7 @@ export function SchemaPanel({ json, checks, tab, onTab, onVisit }: {
           <a href="https://search.google.com/test/rich-results" target="_blank" rel="noreferrer">Google</a> or{' '}
           <a href="https://validator.schema.org/" target="_blank" rel="noreferrer">Schema.org</a>
         </span>
-      </div>
+      </div>}
     </section>
   );
 }
